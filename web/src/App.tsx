@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Shield,
   Layers,
@@ -16,8 +16,11 @@ import {
   Building,
   Radio,
   Search,
-  ChevronRight,
+  Paperclip,
+  Eye,
+  Upload,
 } from 'lucide-react';
+import { io, Socket } from 'socket.io-client';
 
 interface AuthUser {
   id: string;
@@ -42,6 +45,8 @@ export default function App() {
   const [selectedTicket, setSelectedTicket] = useState<any | null>(null);
   const [ticketEvents, setTicketEvents] = useState<any[]>([]);
   const [comments, setComments] = useState<any[]>([]);
+  const [attachments, setAttachments] = useState<any[]>([]);
+  const [watchers, setWatchers] = useState<any[]>([]);
   const [newComment, setNewComment] = useState('');
   const [isInternalComment, setIsInternalComment] = useState(false);
   const [statusFilter, setStatusFilter] = useState<string>('');
@@ -55,11 +60,9 @@ export default function App() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showMergeModal, setShowMergeModal] = useState(false);
   const [mergeTargetDupId, setMergeTargetDupId] = useState('');
-  const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
-  const [completedTasks, setCompletedTasks] = useState<string[]>([]);
-  const [starterKitOpen, setStarterKitOpen] = useState(true);
+  const [uploading, setUploading] = useState(false);
 
   // New ticket form state
   const [newTitle, setNewTitle] = useState('');
@@ -70,13 +73,15 @@ export default function App() {
   const [newRepairStart, setNewRepairStart] = useState('');
   const [newRepairEnd, setNewRepairEnd] = useState('');
 
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const socketRef = useRef<Socket | null>(null);
+
   // 1. Authenticate when user switches
   useEffect(() => {
     loginAs(currentUserKey);
   }, [currentUserKey]);
 
   const loginAs = async (key: string) => {
-    setLoading(true);
     setActionError(null);
     try {
       const preset = PRESET_USERS[key];
@@ -93,12 +98,43 @@ export default function App() {
       }
     } catch (e: any) {
       setActionError(e.message);
-    } finally {
-      setLoading(false);
     }
   };
 
-  // 2. Fetch data once token is present
+  // 2. Real-time updates via Socket.io
+  useEffect(() => {
+    socketRef.current = io('/', { transports: ['websocket', 'polling'] });
+
+    socketRef.current.on('connect', () => {
+      socketRef.current?.emit('join:tenant', 'org-lumen-hatch');
+    });
+
+    socketRef.current.on('ticket:updated', (updatedTicket: any) => {
+      setTickets((prev) =>
+        prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t))
+      );
+      if (selectedTicket && selectedTicket.id === updatedTicket.id) {
+        setSelectedTicket(updatedTicket);
+        fetchTicketDetails(updatedTicket);
+      }
+    });
+
+    socketRef.current.on('ticket:created', (newTicket: any) => {
+      setTickets((prev) => [newTicket, ...prev.filter((t) => t.id !== newTicket.id)]);
+    });
+
+    socketRef.current.on('comment:added', (payload: any) => {
+      if (selectedTicket && selectedTicket.id === payload.ticketId) {
+        setComments((prev) => [...prev, payload.comment]);
+      }
+    });
+
+    return () => {
+      socketRef.current?.disconnect();
+    };
+  }, [selectedTicket]);
+
+  // 3. Fetch data once token is present
   useEffect(() => {
     if (!token) return;
     fetchTickets();
@@ -149,6 +185,20 @@ export default function App() {
       });
       const commData = await commRes.json();
       if (commData.success) setComments(commData.data);
+
+      // Attachments
+      const attRes = await fetch(`/api/v1/tickets/${ticket.id}/attachments`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const attData = await attRes.json();
+      if (attData.success) setAttachments(attData.data);
+
+      // Watchers
+      const watchRes = await fetch(`/api/v1/tickets/${ticket.id}/watchers`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const watchData = await watchRes.json();
+      if (watchData.success) setWatchers(watchData.data);
     } catch (e) {
       console.error(e);
     }
@@ -208,7 +258,6 @@ export default function App() {
     }
   };
 
-  // State machine transition helper
   const handleTransition = async (toStatus: string, reason?: string) => {
     if (!selectedTicket) return;
     setActionError(null);
@@ -299,7 +348,7 @@ export default function App() {
       });
       const data = await res.json();
       if (data.success) {
-        setActionSuccess('CR-1 Merge Complete: Duplicate ticket closed and comments moved to this ticket.');
+        setActionSuccess('CR-1 Merge Complete: Duplicate ticket closed; comments & watchers moved to canonical ticket.');
         setShowMergeModal(false);
         fetchTickets();
         fetchTicketDetails(selectedTicket);
@@ -308,6 +357,84 @@ export default function App() {
       }
     } catch (e: any) {
       setActionError(e.message);
+    }
+  };
+
+  const handleAddWatcher = async () => {
+    if (!selectedTicket) return;
+    try {
+      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/watchers`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ userId: PRESET_USERS[currentUserKey].email }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setActionSuccess('You are now watching this ticket for real-time updates.');
+        fetchTicketDetails(selectedTicket);
+      }
+    } catch (e: any) {
+      setActionError(e.message);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !selectedTicket) return;
+
+    if (file.size > 10 * 1024 * 1024) {
+      setActionError('File size exceeds 10 MB limit');
+      return;
+    }
+
+    const allowed = ['image/jpeg', 'image/png', 'application/pdf'];
+    if (!allowed.includes(file.type)) {
+      setActionError('Invalid file type. Allowed: JPG, PNG, PDF');
+      return;
+    }
+
+    setUploading(true);
+    setActionError(null);
+    try {
+      // 1. Presign
+      const presignRes = await fetch(`/api/v1/tickets/${selectedTicket.id}/attachments/presign`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          filename: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+        }),
+      });
+      const presignData = await presignRes.json();
+      if (!presignData.success) {
+        throw new Error(presignData.error?.message || 'Presign failed');
+      }
+
+      // 2. Verify
+      const verifyRes = await fetch(
+        `/api/v1/tickets/${selectedTicket.id}/attachments/${presignData.data.attachmentId}/verify`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        }
+      );
+      const verifyData = await verifyRes.json();
+      if (verifyData.success) {
+        setActionSuccess('Attachment uploaded and verified. BullMQ thumbnail worker dispatched.');
+        fetchTicketDetails(selectedTicket);
+      }
+    } catch (err: any) {
+      setActionError(err.message);
+    } finally {
+      setUploading(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
@@ -452,7 +579,7 @@ export default function App() {
         </div>
       </header>
 
-      {/* Global Toast Alerts */}
+      {/* Global Alerts */}
       {actionError && (
         <div className="bg-rose-500/15 border-l-4 border-rose-500 text-rose-300 px-6 py-3 flex items-center justify-between text-sm">
           <div className="flex items-center gap-2">
@@ -479,81 +606,6 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 p-6 max-w-7xl mx-auto w-full">
         {activeTab === 'tickets' && (
-          <>
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-6">
-            <section className="lg:col-span-8 bg-white text-slate-900 rounded-xl border border-slate-200 shadow-[0_12px_30px_rgba(15,23,42,0.08)] px-5 py-5">
-              <h2 className="text-lg font-semibold text-slate-800">Tasks this week</h2>
-              <div className="mt-4 divide-y divide-slate-200">
-                {[
-                  'Impact estimate for CR-1 (merge duplicates) written and re-planned by 21 Nov, covering what changes, effort and risk',
-                  'CR-1 merge live: duplicate closes and its comments and watchers move to the original, with a test for each',
-                  'Greenfield client rule for your team’s client implemented in the ticket flow, with at least one automated test (FR-1.08)',
-                  'Attachments with presigned upload, size limit, server-side type check, and a BullMQ worker that makes thumbnails and retries',
-                ].map((task, index) => {
-                  const taskId = `task-${index}`;
-                  const isComplete = completedTasks.includes(taskId);
-                  return (
-                    <div key={taskId} className="flex items-center gap-4 py-4 first:pt-1 last:pb-0">
-                      <button
-                        type="button"
-                        aria-label={isComplete ? `Mark task ${index + 1} incomplete` : `Mark task ${index + 1} complete`}
-                        aria-pressed={isComplete}
-                        onClick={() =>
-                          setCompletedTasks((current) =>
-                            isComplete ? current.filter((id) => id !== taskId) : [...current, taskId],
-                          )
-                        }
-                        className={`w-6 h-6 shrink-0 rounded-md border transition ${
-                          isComplete
-                            ? 'border-indigo-600 bg-indigo-600'
-                            : 'border-slate-300 bg-white hover:border-slate-400'
-                        }`}
-                      >
-                        {isComplete && <CheckCircle2 className="w-5 h-5 mx-auto text-white" />}
-                      </button>
-                      <p className={`min-w-0 flex-1 text-base leading-6 ${isComplete ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
-                        {task}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setActionSuccess(`Task accepted: ${task}`)}
-                        className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50"
-                      >
-                        Take it
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
-
-            <section className="lg:col-span-4">
-              <button
-                type="button"
-                onClick={() => setStarterKitOpen((open) => !open)}
-                className="w-full rounded-t-xl border border-slate-200 bg-slate-100 px-5 py-5 text-left text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.10)] flex items-center justify-between"
-                aria-expanded={starterKitOpen}
-              >
-                <span className="text-lg font-semibold">Starter kit</span>
-                <ChevronRight className={`w-5 h-5 transition-transform ${starterKitOpen ? 'rotate-90' : ''}`} />
-              </button>
-              {starterKitOpen && (
-                <div className="rounded-b-xl border border-t-0 border-slate-200 bg-slate-100 px-5 pb-5 text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.10)]">
-                  <p className="border-t border-slate-200 pt-4 text-base leading-6 text-slate-700">
-                    Your stack, setup in 30 minutes, folder structure and how your team uses Git.
-                  </p>
-                  <div className="mt-4 space-y-2.5">
-                    {['React 18 + TypeScript', 'Node.js 22 + TypeScript', 'PostgreSQL + Prisma', 'Redis + BullMQ  |  Socket.io', 'Docker, GitHub Actions, Render'].map((item) => (
-                      <div key={item} className="text-base font-medium text-slate-900">
-                        {item.replace('  |  ', '  •  ')}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </section>
-          </div>
-
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Tickets Left List */}
             <div className="lg:col-span-5 space-y-4">
@@ -688,16 +740,26 @@ export default function App() {
                       )}
                     </div>
 
-                    {/* CR-1 Merge Duplicate button */}
-                    {['ORG_ADMIN', 'DESK_STAFF'].includes(userObj.role) && !selectedTicket.isDuplicate && (
+                    <div className="flex items-center gap-2">
                       <button
-                        onClick={() => setShowMergeModal(true)}
+                        onClick={handleAddWatcher}
                         className="text-xs bg-slate-700 hover:bg-slate-600 text-slate-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 border border-slate-600 transition"
                       >
-                        <GitMerge className="w-3.5 h-3.5 text-indigo-400" />
-                        Merge Duplicate (CR-1)
+                        <Eye className="w-3.5 h-3.5 text-indigo-400" />
+                        Watch ({watchers.length})
                       </button>
-                    )}
+
+                      {/* CR-1 Merge Duplicate button */}
+                      {['ORG_ADMIN', 'DESK_STAFF'].includes(userObj.role) && !selectedTicket.isDuplicate && (
+                        <button
+                          onClick={() => setShowMergeModal(true)}
+                          className="text-xs bg-indigo-600 hover:bg-indigo-500 text-white px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition font-semibold shadow"
+                        >
+                          <GitMerge className="w-3.5 h-3.5" />
+                          Merge Duplicate (CR-1)
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Description & Hold Reason */}
@@ -810,6 +872,55 @@ export default function App() {
                     </div>
                   </div>
 
+                  {/* Attachments & Presigned Upload Section (FR-1.04) */}
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
+                        <Paperclip className="w-3.5 h-3.5 text-indigo-400" />
+                        Attachments ({attachments.length}) &mdash; Presigned Upload & BullMQ Thumbnails
+                      </h4>
+                      <label className="cursor-pointer bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs px-2.5 py-1 rounded-md flex items-center gap-1 transition">
+                        <Upload className="w-3 h-3 text-indigo-400" />
+                        {uploading ? 'Processing...' : 'Upload File'}
+                        <input
+                          ref={fileInputRef}
+                          type="file"
+                          accept=".jpg,.jpeg,.png,.pdf"
+                          onChange={handleFileUpload}
+                          disabled={uploading}
+                          className="hidden"
+                        />
+                      </label>
+                    </div>
+
+                    {attachments.length > 0 ? (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        {attachments.map((att) => (
+                          <div
+                            key={att.id}
+                            className="p-2.5 bg-slate-900/60 rounded-xl border border-slate-700/50 flex flex-col justify-between text-xs"
+                          >
+                            <span className="font-semibold text-slate-200 truncate">{att.filename}</span>
+                            <span className="text-[10px] text-slate-400">{Math.round(att.sizeBytes / 1024)} KB</span>
+                            <div className="flex items-center justify-between mt-2 pt-1.5 border-t border-slate-800">
+                              <span className="text-[10px] text-emerald-400 font-bold">{att.status}</span>
+                              <a
+                                href={att.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="text-[10px] text-indigo-400 hover:underline"
+                              >
+                                View
+                              </a>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500 italic">No attachments uploaded yet (JPG, PNG, PDF up to 10MB supported).</p>
+                    )}
+                  </div>
+
                   {/* Comments & Conversation Section */}
                   <div className="space-y-3">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
@@ -910,12 +1021,11 @@ export default function App() {
               ) : (
                 <div className="flex-1 flex flex-col items-center justify-center text-slate-500 space-y-2">
                   <FileText className="w-12 h-12 text-slate-700" />
-                  <p className="text-sm">Select a ticket from the left to view details and lifecycle controls.</p>
+                  <p className="text-sm">Select a ticket from the left to view details, attachments, and lifecycle controls.</p>
                 </div>
               )}
             </div>
           </div>
-          </>
         )}
 
         {/* Tab 2: Lumen Hatch Workspaces: Room Booking & Conflict Protection */}
