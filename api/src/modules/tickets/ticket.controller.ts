@@ -157,3 +157,30 @@ export const getEvents = async (req: AuthenticatedRequest, res: Response, next: 
     next(err);
   }
 };
+
+export const addWatcher = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const tenantId = req.tenantId!;
+    const user = req.user!;
+    const id = req.params.id as string;
+    const userId = (req.body.userId as string) || user.id;
+
+    const watcher = await TicketService.addWatcher(tenantId, id, userId, user);
+    return res.status(201).json({ success: true, data: watcher });
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const getWatchers = async (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+  try {
+    const tenantId = req.tenantId!;
+    const user = req.user!;
+    const id = req.params.id as string;
+
+    const watchers = await TicketService.getWatchers(tenantId, id, user);
+    return res.json({ success: true, data: watchers });
+  } catch (err) {
+    next(err);
+  }
+};

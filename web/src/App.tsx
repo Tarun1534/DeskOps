@@ -16,6 +16,7 @@ import {
   Building,
   Radio,
   Search,
+  ChevronRight,
 } from 'lucide-react';
 
 interface AuthUser {
@@ -57,6 +58,8 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
+  const [completedTasks, setCompletedTasks] = useState<string[]>([]);
+  const [starterKitOpen, setStarterKitOpen] = useState(true);
 
   // New ticket form state
   const [newTitle, setNewTitle] = useState('');
@@ -476,6 +479,81 @@ export default function App() {
       {/* Main Content Area */}
       <main className="flex-1 p-6 max-w-7xl mx-auto w-full">
         {activeTab === 'tickets' && (
+          <>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 mb-6">
+            <section className="lg:col-span-8 bg-white text-slate-900 rounded-xl border border-slate-200 shadow-[0_12px_30px_rgba(15,23,42,0.08)] px-5 py-5">
+              <h2 className="text-lg font-semibold text-slate-800">Tasks this week</h2>
+              <div className="mt-4 divide-y divide-slate-200">
+                {[
+                  'Impact estimate for CR-1 (merge duplicates) written and re-planned by 21 Nov, covering what changes, effort and risk',
+                  'CR-1 merge live: duplicate closes and its comments and watchers move to the original, with a test for each',
+                  'Greenfield client rule for your team’s client implemented in the ticket flow, with at least one automated test (FR-1.08)',
+                  'Attachments with presigned upload, size limit, server-side type check, and a BullMQ worker that makes thumbnails and retries',
+                ].map((task, index) => {
+                  const taskId = `task-${index}`;
+                  const isComplete = completedTasks.includes(taskId);
+                  return (
+                    <div key={taskId} className="flex items-center gap-4 py-4 first:pt-1 last:pb-0">
+                      <button
+                        type="button"
+                        aria-label={isComplete ? `Mark task ${index + 1} incomplete` : `Mark task ${index + 1} complete`}
+                        aria-pressed={isComplete}
+                        onClick={() =>
+                          setCompletedTasks((current) =>
+                            isComplete ? current.filter((id) => id !== taskId) : [...current, taskId],
+                          )
+                        }
+                        className={`w-6 h-6 shrink-0 rounded-md border transition ${
+                          isComplete
+                            ? 'border-indigo-600 bg-indigo-600'
+                            : 'border-slate-300 bg-white hover:border-slate-400'
+                        }`}
+                      >
+                        {isComplete && <CheckCircle2 className="w-5 h-5 mx-auto text-white" />}
+                      </button>
+                      <p className={`min-w-0 flex-1 text-base leading-6 ${isComplete ? 'text-slate-400 line-through' : 'text-slate-800'}`}>
+                        {task}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setActionSuccess(`Task accepted: ${task}`)}
+                        className="shrink-0 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm transition hover:border-slate-400 hover:bg-slate-50"
+                      >
+                        Take it
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className="lg:col-span-4">
+              <button
+                type="button"
+                onClick={() => setStarterKitOpen((open) => !open)}
+                className="w-full rounded-t-xl border border-slate-200 bg-slate-100 px-5 py-5 text-left text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.10)] flex items-center justify-between"
+                aria-expanded={starterKitOpen}
+              >
+                <span className="text-lg font-semibold">Starter kit</span>
+                <ChevronRight className={`w-5 h-5 transition-transform ${starterKitOpen ? 'rotate-90' : ''}`} />
+              </button>
+              {starterKitOpen && (
+                <div className="rounded-b-xl border border-t-0 border-slate-200 bg-slate-100 px-5 pb-5 text-slate-900 shadow-[0_12px_30px_rgba(15,23,42,0.10)]">
+                  <p className="border-t border-slate-200 pt-4 text-base leading-6 text-slate-700">
+                    Your stack, setup in 30 minutes, folder structure and how your team uses Git.
+                  </p>
+                  <div className="mt-4 space-y-2.5">
+                    {['React 18 + TypeScript', 'Node.js 22 + TypeScript', 'PostgreSQL + Prisma', 'Redis + BullMQ  |  Socket.io', 'Docker, GitHub Actions, Render'].map((item) => (
+                      <div key={item} className="text-base font-medium text-slate-900">
+                        {item.replace('  |  ', '  •  ')}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Tickets Left List */}
             <div className="lg:col-span-5 space-y-4">
@@ -837,6 +915,7 @@ export default function App() {
               )}
             </div>
           </div>
+          </>
         )}
 
         {/* Tab 2: Lumen Hatch Workspaces: Room Booking & Conflict Protection */}

@@ -401,4 +401,29 @@ export class TicketService {
       .filter((e) => e.ticketId === ticketId && e.organisationId === tenantId)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
   }
+
+  public static async addWatcher(tenantId: string, ticketId: string, userId: string, actor: AuthUser) {
+    await this.getTicketById(tenantId, ticketId, actor);
+    const existing = Array.from(db.watchers.values()).find(
+      (w) => w.ticketId === ticketId && w.userId === userId && w.organisationId === tenantId
+    );
+    if (existing) return existing;
+
+    const watcher = {
+      id: `watch_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      organisationId: tenantId,
+      ticketId,
+      userId,
+      createdAt: new Date(),
+    };
+    db.watchers.set(watcher.id, watcher);
+    return watcher;
+  }
+
+  public static async getWatchers(tenantId: string, ticketId: string, actor: AuthUser) {
+    await this.getTicketById(tenantId, ticketId, actor);
+    return Array.from(db.watchers.values()).filter(
+      (w) => w.ticketId === ticketId && w.organisationId === tenantId
+    );
+  }
 }
