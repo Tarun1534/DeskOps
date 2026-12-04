@@ -1,0 +1,261 @@
+{
+  "info": {
+    "name": "DeskOps Phase 1: Ticketing Core API",
+    "description": "Postman Collection for DeskOps Phase 1 (LV-WD-DESKOPS-P1 v1.0.0) — Auth, Multi-tenant Tickets, State Machine, Concurrency, CR-1 Merge, Lumen Hatch Room Gaps, Attachments, Inbound Email Webhook, and Admin DLQ.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:4000" },
+    { "key": "token", "value": "" },
+    { "key": "refreshToken", "value": "" },
+    { "key": "ticketId", "value": "tick-1001" }
+  ],
+  "item": [
+    {
+      "name": "Health & Docs",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": { "method": "GET", "url": "{{baseUrl}}/health" }
+        },
+        {
+          "name": "Readiness Probe",
+          "request": { "method": "GET", "url": "{{baseUrl}}/ready" }
+        },
+        {
+          "name": "OpenAPI JSON Spec",
+          "request": { "method": "GET", "url": "{{baseUrl}}/docs.json" }
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "Login (Desk Staff)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"staff@lumenhatch.com\",\n  \"password\": \"Password@123\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/login"
+          }
+        },
+        {
+          "name": "Refresh Token Rotation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/auth/refresh"
+          }
+        },
+        {
+          "name": "Get Current User Profile",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/auth/me"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Tickets & Lifecycle",
+      "item": [
+        {
+          "name": "List Tickets (Cursor Paginated)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/tickets"
+          }
+        },
+        {
+          "name": "Create Ticket (Idempotent)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Idempotency-Key", "value": "req-create-001" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Leaking pipe in Suite 101\",\n  \"description\": \"Needs inspection under kitchen sink.\",\n  \"category\": \"PLUMBING\",\n  \"priority\": \"HIGH\",\n  \"propertyId\": \"prop-1\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tickets"
+          }
+        },
+        {
+          "name": "Triage Ticket (NEW -> TRIAGED)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"priority\": \"HIGH\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/triage"
+          }
+        },
+        {
+          "name": "Assign Technician (Atomic Lock)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"technicianId\": \"usr-tech-1\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/assign"
+          }
+        },
+        {
+          "name": "Transition Ticket Status",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"toStatus\": \"IN_PROGRESS\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/transitions"
+          }
+        },
+        {
+          "name": "CR-1 Merge Duplicate Ticket",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"duplicateTicketId\": \"<DUPLICATE_ID>\"\n}" },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/merge"
+          }
+        },
+        {
+          "name": "Get Ticket Event History",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/events"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Comments & Attachments",
+      "item": [
+        {
+          "name": "Add Public or Internal Comment",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"content\": \"Internal technician memo: bring spare valve.\",\n  \"isInternal\": true\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/comments"
+          }
+        },
+        {
+          "name": "Presign Attachment Upload",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"leak.jpg\",\n  \"mimeType\": \"image/jpeg\",\n  \"sizeBytes\": 204800\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/attachments/presign"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Client Rule — Lumen Hatch Room Gaps",
+      "item": [
+        {
+          "name": "List Meeting Rooms",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/rooms"
+          }
+        },
+        {
+          "name": "Get Available Repair Gaps",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/rooms/room-alpha/gaps"
+          }
+        }
+      ]
+    },
+    {
+      "name": "Webhooks & Admin DLQ",
+      "item": [
+        {
+          "name": "Inbound Email Webhook (Create Ticket)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-organisation-id", "value": "org-lumen-hatch" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"resident@lumenhatch.com\",\n  \"subject\": \"Broken chair in Suite 101\",\n  \"textBody\": \"Armrest snapped off.\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/webhooks/email/inbound"
+          }
+        },
+        {
+          "name": "Inbound Email Webhook (Reply Token Threading)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "x-organisation-id", "value": "org-lumen-hatch" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"from\": \"resident@lumenhatch.com\",\n  \"subject\": \"Re: [#1001] Follow-up\",\n  \"textBody\": \"Please knock before entering.\"\n}"
+            },
+            "url": "{{baseUrl}}/api/v1/webhooks/email/inbound"
+          }
+        },
+        {
+          "name": "Simulate Worker Crash Mid-Job",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/dlq/simulate-failure"
+          }
+        },
+        {
+          "name": "List Dead-Letter Jobs",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": "{{baseUrl}}/api/v1/admin/dlq"
+          }
+        }
+      ]
+    }
+  ]
+}

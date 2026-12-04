@@ -2,10 +2,10 @@ name: DeskOps CI/CD
 
 on:
   push:
-    branches: [ main, develop ]
+    branches: [ main, master, develop ]
     tags: [ 'v*.*.*' ]
   pull_request:
-    branches: [ main ]
+    branches: [ main, master ]
 
 jobs:
   secret-scan:
@@ -78,7 +78,7 @@ jobs:
         run: npm run build
 
   frontend-build:
-    name: Frontend Build & Lint
+    name: Frontend Build & TypeCheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

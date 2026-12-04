@@ -1,0 +1,46 @@
+# Render Blueprint for DeskOps Phase 1 Production Deployment
+# Deploy: Connect GitHub repository on Render -> New Blueprint Instance
+services:
+  - type: web
+    name: deskops-api
+    runtime: node
+    plan: free
+    rootDir: .
+    buildCommand: npm install --prefix api && npm run prisma:generate --prefix api && npm run build --prefix api && npm install --prefix web && npm run build --prefix web
+    startCommand: npm run start --prefix api
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_STATIC
+        value: "true"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      - key: INBOUND_EMAIL_WEBHOOK_SECRET
+        generateValue: true
+      - key: REOPEN_WINDOW_DAYS
+        value: "7"
+      - key: MAX_ATTACHMENT_SIZE_MB
+        value: "10"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: deskops-db
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: redis
+          name: deskops-redis
+          property: connectionString
+
+  - type: redis
+    name: deskops-redis
+    plan: free
+    ipAllowList: []
+
+databases:
+  - name: deskops-db
+    plan: free
+    databaseName: deskops_db
+    user: deskops

@@ -44,7 +44,6 @@ describe('FR-1.05: Inbound Email to Ticket Webhook', () => {
     expect(threadRes.body.action).toBe('THREADED_COMMENT');
     expect(threadRes.body.ticketId).toBe(existingTicket?.id);
 
-    // Verify comment in database
     const comments = Array.from(db.comments.values()).filter(
       (c) => c.ticketId === existingTicket?.id
     );
@@ -52,5 +51,31 @@ describe('FR-1.05: Inbound Email to Ticket Webhook', () => {
       c.content.includes('Technician can come between 2pm and 4pm today.')
     );
     expect(hasThreaded).toBe(true);
+  });
+
+  it('accepts Postmark-style payload (From, Subject, TextBody, MessageID) and deduplicates repeats', async () => {
+    const postmarkPayload = {
+      From: 'Rohan Member <resident@lumenhatch.com>',
+      Subject: 'Postmark: Elevator button stuck',
+      TextBody: 'Floor 3 button stays lit after pressing.',
+      MessageID: 'pm-msg-8821',
+    };
+
+    const firstRes = await request(app)
+      .post('/api/v1/webhooks/email/inbound')
+      .set('x-organisation-id', 'org-lumen-hatch')
+      .send(postmarkPayload);
+
+    expect(firstRes.status).toBe(201);
+    expect(firstRes.body.action).toBe('CREATED_TICKET');
+
+    // Duplicate delivery with same MessageID
+    const repeatRes = await request(app)
+      .post('/api/v1/webhooks/email/inbound')
+      .set('x-organisation-id', 'org-lumen-hatch')
+      .send(postmarkPayload);
+
+    expect(repeatRes.status).toBe(200);
+    expect(repeatRes.body.action).toBe('DEDUPLICATED');
   });
 });

@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db, CommentEntity } from '../../database/dataStore.js';
 import { AuthenticatedRequest } from '../../types/index.js';
 import { AppError } from '../../middleware/error.middleware.js';
-import { emitTicketEvent } from '../../realtime/socket.js';
+import { emitTicketEvent, emitStaffOnlyEvent } from '../../realtime/socket.js';
 import { TicketService } from '../tickets/ticket.service.js';
 
 const CreateCommentSchema = z.object({
@@ -52,14 +52,33 @@ export const addComment = async (req: AuthenticatedRequest, res: Response, next:
       createdAt: new Date(),
     });
 
-    emitTicketEvent(tenantId, 'comment:added', {
-      ticketId: ticket.id,
-      comment: { ...comment, authorName: user.name },
+    const enrichedComment = {
+      ...comment,
+      authorName: user.name,
+      authorRole: user.role,
+    };
+
+    db.recordAuditEvent(tenantId, user.id, 'COMMENT_ADDED', 'Ticket', ticket.id, {
+      commentId: comment.id,
+      isInternal: comment.isInternal,
     });
+
+    if (comment.isInternal) {
+      // Internal comments must ONLY be pushed to staff rooms, never to residents
+      emitStaffOnlyEvent(tenantId, 'comment:added', {
+        ticketId: ticket.id,
+        comment: enrichedComment,
+      });
+    } else {
+      emitTicketEvent(tenantId, 'comment:added', {
+        ticketId: ticket.id,
+        comment: enrichedComment,
+      });
+    }
 
     return res.status(201).json({
       success: true,
-      data: { ...comment, authorName: user.name },
+      data: enrichedComment,
     });
   } catch (err) {
     next(err);

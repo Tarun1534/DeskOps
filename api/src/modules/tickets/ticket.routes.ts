@@ -8,6 +8,8 @@ import {
   transitionTicket,
   mergeTicket,
   getEvents,
+  addWatcher,
+  getWatchers,
 } from './ticket.controller.js';
 import { authenticateToken, requireRoles } from '../../middleware/auth.middleware.js';
 import { requireTenant } from '../../middleware/tenant.middleware.js';
@@ -25,5 +27,7 @@ router.post('/:id/assign', requireRoles('ORG_ADMIN', 'DESK_STAFF'), assignTicket
 router.post('/:id/transitions', transitionTicket);
 router.post('/:id/merge', requireRoles('ORG_ADMIN', 'DESK_STAFF'), mergeTicket);
 router.get('/:id/events', getEvents);
+router.post('/:id/watchers', addWatcher);
+router.get('/:id/watchers', getWatchers);
 
 export default router;

@@ -91,6 +91,11 @@ export class TicketService {
       createdAt: new Date(),
     };
     db.ticketEvents.push(event);
+    db.recordAuditEvent(tenantId, user.id, 'TICKET_CREATED', 'Ticket', ticket.id, {
+      ticketNumber: ticket.ticketNumber,
+      priority: ticket.priority,
+      category: ticket.category,
+    });
 
     emitTicketEvent(tenantId, 'ticket:created', ticket);
     return ticket;
@@ -207,6 +212,10 @@ export class TicketService {
       createdAt: new Date(),
     };
     db.ticketEvents.push(event);
+    db.recordAuditEvent(tenantId, actor.id, 'TICKET_TRIAGED', 'Ticket', ticket.id, {
+      priority: ticket.priority,
+      category: ticket.category,
+    });
 
     emitTicketEvent(tenantId, 'ticket:updated', ticket);
     return ticket;
@@ -231,6 +240,10 @@ export class TicketService {
     if (!result.success || !result.ticket) {
       throw new AppError(409, 'ASSIGNMENT_CONFLICT', result.conflictReason || 'Assignment conflict');
     }
+
+    db.recordAuditEvent(tenantId, actor.id, 'TICKET_ASSIGNED', 'Ticket', result.ticket.id, {
+      technicianId,
+    });
 
     emitTicketEvent(tenantId, 'ticket:assigned', result.ticket);
     return result.ticket;
@@ -305,6 +318,11 @@ export class TicketService {
       createdAt: new Date(),
     };
     db.ticketEvents.push(event);
+    db.recordAuditEvent(tenantId, actor.id, `TICKET_${toStatus}`, 'Ticket', ticket.id, {
+      fromStatus,
+      toStatus,
+      reason,
+    });
 
     emitTicketEvent(tenantId, 'ticket:updated', ticket);
     return ticket;
@@ -392,6 +410,10 @@ export class TicketService {
     emitTicketEvent(tenantId, 'ticket:updated', original);
     emitTicketEvent(tenantId, 'ticket:updated', duplicate);
 
+    db.recordAuditEvent(tenantId, actor.id, 'TICKET_MERGED', 'Ticket', original.id, {
+      duplicateTicketId: duplicate.id,
+    });
+
     return { original, duplicate };
   }
 
@@ -400,5 +422,30 @@ export class TicketService {
     return db.ticketEvents
       .filter((e) => e.ticketId === ticketId && e.organisationId === tenantId)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+  }
+
+  public static async addWatcher(tenantId: string, ticketId: string, userId: string, actor: AuthUser) {
+    await this.getTicketById(tenantId, ticketId, actor);
+    const existing = Array.from(db.watchers.values()).find(
+      (w) => w.ticketId === ticketId && w.userId === userId && w.organisationId === tenantId
+    );
+    if (existing) return existing;
+
+    const watcher = {
+      id: `watch_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      organisationId: tenantId,
+      ticketId,
+      userId,
+      createdAt: new Date(),
+    };
+    db.watchers.set(watcher.id, watcher);
+    return watcher;
+  }
+
+  public static async getWatchers(tenantId: string, ticketId: string, actor: AuthUser) {
+    await this.getTicketById(tenantId, ticketId, actor);
+    return Array.from(db.watchers.values()).filter(
+      (w) => w.ticketId === ticketId && w.organisationId === tenantId
+    );
   }
 }
