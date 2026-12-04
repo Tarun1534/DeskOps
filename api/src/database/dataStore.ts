@@ -175,6 +175,11 @@ export class DataStore {
   public watchers = new Map<string, TicketWatcherEntity>();
   public auditEvents: AuditEventEntity[] = [];
   public deadLetterJobs = new Map<string, DeadLetterJobEntity>();
+  public refreshTokens = new Map<
+    string,
+    { userId: string; organisationId: string; expiresAt: Date; revokedAt?: Date | null }
+  >();
+  public processedInboundMessageIds = new Set<string>();
 
   private ticketCounter = 1000;
   private assignmentLocks = new Map<string, boolean>();
@@ -197,9 +202,31 @@ export class DataStore {
     this.watchers.clear();
     this.auditEvents = [];
     this.deadLetterJobs.clear();
+    this.refreshTokens.clear();
+    this.processedInboundMessageIds.clear();
     this.assignmentLocks.clear();
     this.ticketCounter = 1000;
     this.seedDefaultData();
+  }
+
+  public recordAuditEvent(
+    organisationId: string,
+    userId: string | null | undefined,
+    action: string,
+    entityType: string,
+    entityId: string,
+    details?: any
+  ) {
+    this.auditEvents.push({
+      id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      organisationId,
+      userId: userId || null,
+      action,
+      entityType,
+      entityId,
+      details,
+      createdAt: new Date(),
+    });
   }
 
   private seedDefaultData() {

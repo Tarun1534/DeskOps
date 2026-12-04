@@ -29,11 +29,27 @@ docker compose up --build -d
 Access endpoints:
 - Web App: `http://localhost:5173`
 - API Health Check: `http://localhost:4000/health`
-- OpenAPI Swagger Docs: `http://localhost:4000/docs`
+- API Readiness Probe: `http://localhost:4000/ready`
+- OpenAPI Swagger Docs: `http://localhost:4000/docs` (JSON: `/docs.json`)
+- Postman Collection: [`docs/deskops-postman-collection.json`](./deskops-postman-collection.json)
 
 ---
 
-## 2. Seed Accounts & Test Logins (Labelled Sample Data)
+## 2. Production Deployment on Render (`render.yaml`)
+
+1. Ensure `main` branch and tag `v1.0.0` are pushed to GitHub (`Tarun1534/DeskOps`) with passing CI (`.github/workflows/ci.yml`).
+2. In Render Dashboard, select **New + -> Blueprint** and connect the repository.
+3. Render reads [`render.yaml`](../render.yaml) to provision:
+   - `deskops-db` (PostgreSQL)
+   - `deskops-redis` (Redis)
+   - `deskops-api` (Unified Node.js API + built React SPA served with `SERVE_STATIC=true`)
+4. Verify production probes:
+   - `GET https://<render-url>/health` -> `200 OK`
+   - `GET https://<render-url>/docs` -> Swagger UI
+
+---
+
+## 3. Seed Accounts & Test Logins (Labelled Sample Data)
 
 All test accounts use password: `Password@123`
 
@@ -41,30 +57,34 @@ All test accounts use password: `Password@123`
 | :--- | :--- | :--- | :--- |
 | **Org Admin** | Ananya Deshpande | `admin@lumenhatch.com` | Lumen Hatch Workspaces |
 | **Desk Staff** | Devin DeskStaff | `staff@lumenhatch.com` | Lumen Hatch Workspaces |
-| **Technician 1**| Alex Technician | `tech1@lumenhatch.com` | Lumen Hatch Workspaces |
-| **Technician 2**| Sam Technician | `tech2@lumenhatch.com` | Lumen Hatch Workspaces |
+| **Technician 1** | Alex Technician | `tech1@lumenhatch.com` | Lumen Hatch Workspaces |
+| **Technician 2** | Sam Technician | `tech2@lumenhatch.com` | Lumen Hatch Workspaces |
 | **Resident** | Rohan Member (Suite 101) | `resident@lumenhatch.com` | Lumen Hatch Workspaces |
 | **Org 2 Admin** | Greenfield Admin | `admin@greenfield.com` | Greenfield Facilities (Isolation Test) |
 
 ---
 
-## 3. Operations Procedures
+## 4. Operations Procedures
 
 ### A. Secret Rotation
-1. Update `JWT_SECRET` and `JWT_REFRESH_SECRET` in environment / secrets manager.
+1. Update `JWT_SECRET` and `JWT_REFRESH_SECRET` in Render environment variables / secrets manager.
 2. Existing access tokens expire within 15 minutes.
-3. Users refresh tokens against the new secret upon subsequent requests.
+3. Clients rotate refresh tokens via `POST /api/v1/auth/refresh` or re-authenticate.
 
-### B. Replaying a Dead-Letter Job (DLQ)
-When background tasks fail repeatedly, they land in the Dead-Letter Queue.
+### B. Rollback Procedure
+1. In Render Dashboard -> `deskops-api` -> **Events**, click **Rollback** on the previous healthy deploy, OR redeploy Git tag `v1.0.0`.
+2. Verify `/health` and `/ready` return `200 OK`.
+
+### C. Replaying a Dead-Letter Job (DLQ) — Worker Stops Mid-Job Recovery
+When background tasks fail repeatedly after 3 exponential backoff retries, they land in the Dead-Letter Queue.
 1. Authenticate as `ORG_ADMIN`.
-2. Inspect failed jobs at `GET /api/v1/admin/dlq`.
-3. Replay failed job via:
+2. Inspect failed jobs in the UI (**Admin & DLQ** tab) or at `GET /api/v1/admin/dlq`.
+3. Replay failed job via the **Replay Job** button or:
    ```bash
-   curl -X POST http://localhost:4000/api/v1/admin/dlq/<dlqId>/replay \
+   curl -X POST https://<render-url>/api/v1/admin/dlq/<dlqId>/replay \
      -H "Authorization: Bearer <ADMIN_TOKEN>"
    ```
 
-### C. Health & Readiness Verification
+### D. Health & Readiness Verification
 - Health probe: `GET /health` -> `200 OK`
 - Readiness probe: `GET /ready` -> `200 OK`

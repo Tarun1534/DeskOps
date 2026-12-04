@@ -1,6 +1,8 @@
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
+import path from 'path';
+import fs from 'fs';
 import swaggerUi from 'swagger-ui-express';
 import { requestLogger } from './middleware/logger.middleware.js';
 import { tenantMiddleware } from './middleware/tenant.middleware.js';
@@ -19,14 +21,18 @@ import webhookRoutes from './modules/webhooks/webhook.routes.js';
 export const createApp = () => {
   const app = express();
 
+  const allowedOrigins = process.env.FRONTEND_URL
+    ? process.env.FRONTEND_URL.split(',').map((o) => o.trim())
+    : '*';
+
   // Security & standard middleware
   app.use(helmet({
-    contentSecurityPolicy: false, // allow Swagger UI and local development
+    contentSecurityPolicy: false, // allow Swagger UI and SPA assets
   }));
   app.use(cors({
-    origin: '*',
+    origin: allowedOrigins,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'x-organisation-id', 'x-request-id', 'Idempotency-Key'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-organisation-id', 'x-request-id', 'Idempotency-Key', 'x-webhook-secret'],
   }));
   app.use(express.json({ limit: '10mb' }));
   app.use(express.urlencoded({ extended: true, limit: '10mb' }));
@@ -42,7 +48,10 @@ export const createApp = () => {
     res.status(200).json({ status: 'ready', database: 'connected', redis: 'connected' });
   });
 
-  // OpenAPI Swagger Documentation (NFR-04)
+  // OpenAPI Swagger Documentation & raw JSON spec (NFR-04)
+  app.get('/docs.json', (req: Request, res: Response) => {
+    res.status(200).json(swaggerDocument);
+  });
   app.use('/docs', swaggerUi.serve, swaggerUi.setup(swaggerDocument));
 
   // API v1 Routes
@@ -53,6 +62,23 @@ export const createApp = () => {
   app.use('/api/v1/tickets/:id/attachments', attachmentRoutes);
   app.use('/api/v1', bookingRoutes);
   app.use('/api/v1/admin', adminRoutes);
+
+  // Optional static serving for unified Render production deployment
+  const candidates = [
+    path.resolve(__dirname, '../../web/dist'),
+    path.resolve(process.cwd(), 'web/dist'),
+    path.resolve(process.cwd(), '../web/dist'),
+  ];
+  const webDistPath = candidates.find((p) => fs.existsSync(p));
+  if (process.env.SERVE_STATIC === 'true' && webDistPath) {
+    app.use(express.static(webDistPath));
+    app.get('*', (req: Request, res: Response, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/docs')) {
+        return next();
+      }
+      res.sendFile(path.join(webDistPath, 'index.html'));
+    });
+  }
 
   // Fallback 404
   app.use('*', (req: Request, res: Response) => {

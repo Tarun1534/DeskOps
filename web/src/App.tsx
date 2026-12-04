@@ -19,18 +19,13 @@ import {
   Paperclip,
   Eye,
   Upload,
+  Mail,
+  AlertTriangle,
+  Play,
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
 
-interface AuthUser {
-  id: string;
-  name: string;
-  email: string;
-  role: 'ORG_ADMIN' | 'DESK_STAFF' | 'TECHNICIAN' | 'RESIDENT';
-  unitId?: string | null;
-}
-
-const PRESET_USERS: Record<string, { email: string; name: string; role: any }> = {
+const PRESET_USERS: Record<string, { email: string; name: string; role: 'ORG_ADMIN' | 'DESK_STAFF' | 'TECHNICIAN' | 'RESIDENT' }> = {
   admin: { email: 'admin@lumenhatch.com', name: 'Ananya Deshpande (Org Admin)', role: 'ORG_ADMIN' },
   staff: { email: 'staff@lumenhatch.com', name: 'Devin DeskStaff', role: 'DESK_STAFF' },
   tech: { email: 'tech1@lumenhatch.com', name: 'Alex Technician', role: 'TECHNICIAN' },
@@ -59,10 +54,12 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [showMergeModal, setShowMergeModal] = useState(false);
+  const [showEmailModal, setShowEmailModal] = useState(false);
   const [mergeTargetDupId, setMergeTargetDupId] = useState('');
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionSuccess, setActionSuccess] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(false);
 
   // New ticket form state
   const [newTitle, setNewTitle] = useState('');
@@ -73,11 +70,36 @@ export default function App() {
   const [newRepairStart, setNewRepairStart] = useState('');
   const [newRepairEnd, setNewRepairEnd] = useState('');
 
+  // Inbound Email simulator state
+  const [emailFrom, setEmailFrom] = useState('resident@lumenhatch.com');
+  const [emailSubject, setEmailSubject] = useState('Light flickering in Suite 101');
+  const [emailBody, setEmailBody] = useState('The overhead LED panel near the entrance flickers continuously.');
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const socketRef = useRef<Socket | null>(null);
+  const selectedTicketRef = useRef<any | null>(null);
+  const tokenRef = useRef<string>('');
+  const userObj = PRESET_USERS[currentUserKey];
+
+  useEffect(() => {
+    selectedTicketRef.current = selectedTicket;
+  }, [selectedTicket]);
+
+  useEffect(() => {
+    tokenRef.current = token;
+  }, [token]);
 
   // 1. Authenticate when user switches
   useEffect(() => {
+    setSelectedTicket(null);
+    setTicketEvents([]);
+    setComments([]);
+    setAttachments([]);
+    setWatchers([]);
+    if (userObj.role === 'RESIDENT') {
+      setIsInternalComment(false);
+      if (activeTab === 'admin') setActiveTab('tickets');
+    }
     loginAs(currentUserKey);
   }, [currentUserKey]);
 
@@ -101,38 +123,58 @@ export default function App() {
     }
   };
 
-  // 2. Real-time updates via Socket.io
+  // 2. Real-time updates via Socket.io (single persistent connection, re-joins on role switch)
   useEffect(() => {
-    socketRef.current = io('/', { transports: ['websocket', 'polling'] });
+    const socket = io('/', { transports: ['websocket', 'polling'] });
+    socketRef.current = socket;
 
-    socketRef.current.on('connect', () => {
-      socketRef.current?.emit('join:tenant', 'org-lumen-hatch');
+    socket.on('connect', () => {
+      setSocketConnected(true);
+      socket.emit('join:tenant', { tenantId: 'org-lumen-hatch', role: PRESET_USERS[currentUserKey].role });
     });
 
-    socketRef.current.on('ticket:updated', (updatedTicket: any) => {
+    socket.on('disconnect', () => {
+      setSocketConnected(false);
+    });
+
+    const handleTicketUpdate = (updatedTicket: any) => {
       setTickets((prev) =>
         prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t))
       );
-      if (selectedTicket && selectedTicket.id === updatedTicket.id) {
+      const current = selectedTicketRef.current;
+      if (current && current.id === updatedTicket.id) {
         setSelectedTicket(updatedTicket);
-        fetchTicketDetails(updatedTicket);
+        fetchTicketDetails(updatedTicket, tokenRef.current);
       }
-    });
+    };
 
-    socketRef.current.on('ticket:created', (newTicket: any) => {
+    socket.on('ticket:updated', handleTicketUpdate);
+    socket.on('ticket:assigned', handleTicketUpdate);
+
+    socket.on('ticket:created', (newTicket: any) => {
       setTickets((prev) => [newTicket, ...prev.filter((t) => t.id !== newTicket.id)]);
     });
 
-    socketRef.current.on('comment:added', (payload: any) => {
-      if (selectedTicket && selectedTicket.id === payload.ticketId) {
-        setComments((prev) => [...prev, payload.comment]);
-      }
+    socket.on('comment:added', (payload: any) => {
+      const current = selectedTicketRef.current;
+      if (!current || current.id !== payload.ticketId) return;
+      if (PRESET_USERS[currentUserKey].role === 'RESIDENT' && payload.comment?.isInternal) return;
+      setComments((prev) =>
+        prev.some((c) => c.id === payload.comment.id) ? prev : [...prev, payload.comment]
+      );
     });
 
     return () => {
-      socketRef.current?.disconnect();
+      socket.disconnect();
     };
-  }, [selectedTicket]);
+  }, []);
+
+  // Re-join tenant room with updated role whenever role changes without disconnecting
+  useEffect(() => {
+    if (socketRef.current?.connected) {
+      socketRef.current.emit('join:tenant', { tenantId: 'org-lumen-hatch', role: userObj.role });
+    }
+  }, [currentUserKey]);
 
   // 3. Fetch data once token is present
   useEffect(() => {
@@ -141,7 +183,7 @@ export default function App() {
     fetchRooms();
     fetchBookings(selectedRoomId);
     fetchGaps(selectedRoomId);
-    if (PRESET_USERS[currentUserKey].role === 'ORG_ADMIN') {
+    if (userObj.role === 'ORG_ADMIN') {
       fetchAdminData();
     }
   }, [token, statusFilter, searchQuery]);
@@ -157,8 +199,8 @@ export default function App() {
       const data = await res.json();
       if (data.success) {
         setTickets(data.data);
-        if (selectedTicket) {
-          const updated = data.data.find((t: any) => t.id === selectedTicket.id);
+        if (selectedTicketRef.current) {
+          const updated = data.data.find((t: any) => t.id === selectedTicketRef.current.id);
           if (updated) setSelectedTicket(updated);
         }
       }
@@ -167,37 +209,27 @@ export default function App() {
     }
   };
 
-  const fetchTicketDetails = async (ticket: any) => {
+  const fetchTicketDetails = async (ticket: any, authToken?: string) => {
+    const activeToken = authToken || token;
+    if (!activeToken) return;
     setSelectedTicket(ticket);
     setActionError(null);
-    setActionSuccess(null);
     try {
-      // Events
-      const evRes = await fetch(`/api/v1/tickets/${ticket.id}/events`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const evData = await evRes.json();
+      const [evRes, commRes, attRes, watchRes] = await Promise.all([
+        fetch(`/api/v1/tickets/${ticket.id}/events`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+        fetch(`/api/v1/tickets/${ticket.id}/comments`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+        fetch(`/api/v1/tickets/${ticket.id}/attachments`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+        fetch(`/api/v1/tickets/${ticket.id}/watchers`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+      ]);
+      const [evData, commData, attData, watchData] = await Promise.all([
+        evRes.json(),
+        commRes.json(),
+        attRes.json(),
+        watchRes.json(),
+      ]);
       if (evData.success) setTicketEvents(evData.data);
-
-      // Comments
-      const commRes = await fetch(`/api/v1/tickets/${ticket.id}/comments`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const commData = await commRes.json();
       if (commData.success) setComments(commData.data);
-
-      // Attachments
-      const attRes = await fetch(`/api/v1/tickets/${ticket.id}/attachments`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const attData = await attRes.json();
       if (attData.success) setAttachments(attData.data);
-
-      // Watchers
-      const watchRes = await fetch(`/api/v1/tickets/${ticket.id}/watchers`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const watchData = await watchRes.json();
       if (watchData.success) setWatchers(watchData.data);
     } catch (e) {
       console.error(e);
@@ -242,16 +274,12 @@ export default function App() {
 
   const fetchAdminData = async () => {
     try {
-      const dlqRes = await fetch('/api/v1/admin/dlq', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const dlqData = await dlqRes.json();
+      const [dlqRes, audRes] = await Promise.all([
+        fetch('/api/v1/admin/dlq', { headers: { Authorization: `Bearer ${token}` } }),
+        fetch('/api/v1/admin/audit-logs', { headers: { Authorization: `Bearer ${token}` } }),
+      ]);
+      const [dlqData, audData] = await Promise.all([dlqRes.json(), audRes.json()]);
       if (dlqData.success) setDlqJobs(dlqData.data);
-
-      const audRes = await fetch('/api/v1/admin/audit-logs', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      const audData = await audRes.json();
       if (audData.success) setAuditLogs(audData.data);
     } catch (e) {
       console.error(e);
@@ -399,7 +427,6 @@ export default function App() {
     setUploading(true);
     setActionError(null);
     try {
-      // 1. Presign
       const presignRes = await fetch(`/api/v1/tickets/${selectedTicket.id}/attachments/presign`, {
         method: 'POST',
         headers: {
@@ -417,7 +444,6 @@ export default function App() {
         throw new Error(presignData.error?.message || 'Presign failed');
       }
 
-      // 2. Verify
       const verifyRes = await fetch(
         `/api/v1/tickets/${selectedTicket.id}/attachments/${presignData.data.attachmentId}/verify`,
         {
@@ -502,7 +528,81 @@ export default function App() {
     }
   };
 
-  const userObj = PRESET_USERS[currentUserKey];
+  const handleSimulateInboundEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setActionError(null);
+    try {
+      const res = await fetch('/api/v1/webhooks/email/inbound', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-organisation-id': 'org-lumen-hatch',
+        },
+        body: JSON.stringify({
+          from: emailFrom,
+          subject: emailSubject,
+          textBody: emailBody,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setShowEmailModal(false);
+        if (data.action === 'CREATED_TICKET') {
+          setActionSuccess(`Inbound email created Ticket #${data.ticket.ticketNumber} in real time.`);
+          fetchTickets();
+          fetchTicketDetails(data.ticket);
+        } else if (data.action === 'THREADED_COMMENT') {
+          setActionSuccess(`Inbound email reply threaded onto Ticket #${data.ticketNumber}.`);
+          fetchTickets();
+          if (selectedTicket?.id === data.ticketId) {
+            fetchTicketDetails(selectedTicket);
+          }
+        }
+      } else {
+        setActionError(data.error?.message || 'Inbound email webhook failed');
+      }
+    } catch (err: any) {
+      setActionError(err.message);
+    }
+  };
+
+  const handleSimulateWorkerCrash = async () => {
+    setActionError(null);
+    try {
+      const res = await fetch('/api/v1/admin/dlq/simulate-failure', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.success) {
+        setActionSuccess('Simulated worker crash mid-job: retried 3 times with backoff and landed in Dead-Letter Queue.');
+        fetchAdminData();
+      } else {
+        setActionError(data.error?.message);
+      }
+    } catch (e: any) {
+      setActionError(e.message);
+    }
+  };
+
+  const handleReplayDlqJob = async (dlqId: string) => {
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/v1/admin/dlq/${dlqId}/replay`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json();
+      if (data.success) {
+        setActionSuccess(`Dead-letter job ${dlqId} replayed and thumbnail recovered!`);
+        fetchAdminData();
+      } else {
+        setActionError(data.error?.message);
+      }
+    } catch (e: any) {
+      setActionError(e.message);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-900 text-slate-100 flex flex-col font-sans">
@@ -547,7 +647,10 @@ export default function App() {
           </button>
           {userObj.role === 'ORG_ADMIN' && (
             <button
-              onClick={() => setActiveTab('admin')}
+              onClick={() => {
+                setActiveTab('admin');
+                fetchAdminData();
+              }}
               className={`px-4 py-1.5 rounded-lg text-sm font-medium transition ${
                 activeTab === 'admin' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-slate-200'
               }`}
@@ -563,6 +666,7 @@ export default function App() {
             <User className="w-4 h-4 text-indigo-400" />
             <span className="text-xs text-slate-400 font-medium">Simulate Role:</span>
             <select
+              aria-label="Simulate Role"
               value={currentUserKey}
               onChange={(e) => setCurrentUserKey(e.target.value)}
               className="bg-transparent text-xs font-semibold text-indigo-300 focus:outline-none cursor-pointer"
@@ -573,8 +677,15 @@ export default function App() {
               <option value="resident" className="bg-slate-800 text-slate-200">Resident (Rohan, 101)</option>
             </select>
           </div>
-          <div className="flex items-center gap-1.5 text-xs text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded-full border border-emerald-500/20">
-            <Radio className="w-3 h-3 animate-pulse" /> Live Socket
+          <div
+            className={`flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-full border ${
+              socketConnected
+                ? 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
+                : 'text-amber-400 bg-amber-500/10 border-amber-500/20'
+            }`}
+          >
+            <Radio className="w-3 h-3 animate-pulse" />
+            {socketConnected ? 'Live Socket' : 'Connecting...'}
           </div>
         </div>
       </header>
@@ -609,17 +720,30 @@ export default function App() {
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Tickets Left List */}
             <div className="lg:col-span-5 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-xl font-bold text-white">Tickets</h2>
                   <p className="text-xs text-slate-400">Scoped to {userObj.role} in Lumen Hatch</p>
                 </div>
-                <button
-                  onClick={() => setShowCreateModal(true)}
-                  className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow transition"
-                >
-                  <Plus className="w-4 h-4" /> New Ticket
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      if (selectedTicket) {
+                        setEmailSubject(`Re: [#${selectedTicket.ticketNumber}] ${selectedTicket.title}`);
+                      }
+                      setShowEmailModal(true);
+                    }}
+                    className="bg-slate-700 hover:bg-slate-600 text-slate-200 text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 border border-slate-600 transition"
+                  >
+                    <Mail className="w-4 h-4 text-indigo-400" /> Inbound Email
+                  </button>
+                  <button
+                    onClick={() => setShowCreateModal(true)}
+                    className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 shadow transition"
+                  >
+                    <Plus className="w-4 h-4" /> New Ticket
+                  </button>
+                </div>
               </div>
 
               {/* Status Filters */}
@@ -782,7 +906,6 @@ export default function App() {
                       <span className="text-indigo-300">{selectedTicket.status}</span>)
                     </h4>
                     <div className="flex flex-wrap gap-2">
-                      {/* NEW -> TRIAGED */}
                       {selectedTicket.status === 'NEW' && ['ORG_ADMIN', 'DESK_STAFF'].includes(userObj.role) && (
                         <button
                           onClick={handleTriage}
@@ -792,7 +915,6 @@ export default function App() {
                         </button>
                       )}
 
-                      {/* TRIAGED -> ASSIGNED */}
                       {selectedTicket.status === 'TRIAGED' && ['ORG_ADMIN', 'DESK_STAFF'].includes(userObj.role) && (
                         <div className="flex items-center gap-2">
                           <button
@@ -810,7 +932,6 @@ export default function App() {
                         </div>
                       )}
 
-                      {/* ASSIGNED -> IN_PROGRESS */}
                       {selectedTicket.status === 'ASSIGNED' && (
                         <button
                           onClick={() => handleTransition('IN_PROGRESS')}
@@ -820,7 +941,6 @@ export default function App() {
                         </button>
                       )}
 
-                      {/* IN_PROGRESS -> ON_HOLD */}
                       {['ASSIGNED', 'IN_PROGRESS'].includes(selectedTicket.status) && (
                         <button
                           onClick={() => handleTransition('ON_HOLD', 'Waiting for replacement parts')}
@@ -830,7 +950,6 @@ export default function App() {
                         </button>
                       )}
 
-                      {/* ON_HOLD -> IN_PROGRESS */}
                       {selectedTicket.status === 'ON_HOLD' && (
                         <button
                           onClick={() => handleTransition('IN_PROGRESS')}
@@ -840,7 +959,6 @@ export default function App() {
                         </button>
                       )}
 
-                      {/* IN_PROGRESS -> RESOLVED */}
                       {selectedTicket.status === 'IN_PROGRESS' && (
                         <button
                           onClick={() => handleTransition('RESOLVED')}
@@ -850,7 +968,6 @@ export default function App() {
                         </button>
                       )}
 
-                      {/* RESOLVED -> CLOSED */}
                       {selectedTicket.status === 'RESOLVED' && ['ORG_ADMIN', 'DESK_STAFF'].includes(userObj.role) && (
                         <button
                           onClick={() => handleTransition('CLOSED')}
@@ -860,7 +977,6 @@ export default function App() {
                         </button>
                       )}
 
-                      {/* Reopen inside window */}
                       {['RESOLVED', 'CLOSED'].includes(selectedTicket.status) && (
                         <button
                           onClick={() => handleTransition('TRIAGED', 'Reopened by resident within 7-day window')}
@@ -1135,9 +1251,18 @@ export default function App() {
         {/* Tab 3: Admin & Observability (DLQ & Audit) */}
         {activeTab === 'admin' && (
           <div className="space-y-6">
-            <div>
-              <h2 className="text-xl font-bold text-white">Platform Observability & Audit Log</h2>
-              <p className="text-xs text-slate-400">NFR-06 (Dead-Letter Queue) & NFR-09 (Audit Events)</p>
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-xl font-bold text-white">Platform Observability & Audit Log</h2>
+                <p className="text-xs text-slate-400">NFR-06 (Dead-Letter Queue Recovery) & NFR-09 (Audit Events)</p>
+              </div>
+              <button
+                onClick={handleSimulateWorkerCrash}
+                className="bg-amber-600 hover:bg-amber-500 text-white text-xs font-bold px-3.5 py-2 rounded-lg flex items-center gap-1.5 shadow transition"
+              >
+                <AlertTriangle className="w-4 h-4" />
+                Simulate Worker Stops Mid-Job
+              </button>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -1148,17 +1273,31 @@ export default function App() {
                   Dead-Letter Queue (BullMQ Failed Jobs)
                 </h3>
                 {dlqJobs.length === 0 ? (
-                  <p className="text-xs text-slate-500 italic">No failed background jobs in DLQ.</p>
+                  <p className="text-xs text-slate-500 italic">No failed background jobs in DLQ. Use "Simulate Worker Stops Mid-Job" to demo recovery.</p>
                 ) : (
                   dlqJobs.map((j) => (
-                    <div key={j.id} className="p-3.5 bg-slate-900/80 rounded-xl border border-slate-700/60 text-xs">
-                      <div className="flex items-center justify-between">
+                    <div key={j.id} className="p-3.5 bg-slate-900/80 rounded-xl border border-slate-700/60 text-xs space-y-2">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-indigo-300 font-bold">{j.jobName}</span>
                         <span className="text-rose-400 font-semibold">{j.errorReason}</span>
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">
-                        Queue: {j.queueName} | Failed at: {new Date(j.failedAt).toLocaleTimeString()}
-                      </p>
+                      <div className="flex items-center justify-between">
+                        <p className="text-[11px] text-slate-400">
+                          Queue: {j.queueName} | Failed at: {new Date(j.failedAt).toLocaleTimeString()}
+                        </p>
+                        {j.replayedAt ? (
+                          <span className="text-[11px] text-emerald-400 font-bold">
+                            Recovered at {new Date(j.replayedAt).toLocaleTimeString()}
+                          </span>
+                        ) : (
+                          <button
+                            onClick={() => handleReplayDlqJob(j.id)}
+                            className="bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold px-2.5 py-1 rounded flex items-center gap-1"
+                          >
+                            <Play className="w-3 h-3" /> Replay Job
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))
                 )}
@@ -1172,11 +1311,14 @@ export default function App() {
                 </h3>
                 <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
                   {auditLogs.length === 0 ? (
-                    <p className="text-xs text-slate-500 italic">No recorded audit events.</p>
+                    <p className="text-xs text-slate-500 italic">No recorded audit events yet.</p>
                   ) : (
                     auditLogs.map((a) => (
-                      <div key={a.id} className="p-2.5 bg-slate-900/60 rounded-lg border border-slate-800 text-xs">
-                        <span className="font-bold text-indigo-400">{a.action}</span> &mdash; {a.entityType} ({a.entityId})
+                      <div key={a.id} className="p-2.5 bg-slate-900/60 rounded-lg border border-slate-800 text-xs flex items-center justify-between">
+                        <div>
+                          <span className="font-bold text-indigo-400">{a.action}</span> &mdash; {a.entityType} ({a.entityId})
+                        </div>
+                        <span className="text-[10px] text-slate-500">{new Date(a.createdAt).toLocaleTimeString()}</span>
                       </div>
                     ))
                   )}
@@ -1299,6 +1441,69 @@ export default function App() {
                   className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold hover:bg-indigo-500"
                 >
                   Create Ticket
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Inbound Email-to-Ticket Simulator */}
+      {showEmailModal && (
+        <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-800 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4 shadow-2xl">
+            <h3 className="text-lg font-bold text-white flex items-center gap-2">
+              <Mail className="w-5 h-5 text-indigo-400" />
+              Inbound Email-to-Ticket Webhook (FR-1.05)
+            </h3>
+            <p className="text-xs text-slate-400">
+              Calls <code>POST /api/v1/webhooks/email/inbound</code>. Include <code>[#1001]</code> in the subject to
+              thread onto an existing ticket, or omit it to create a new ticket.
+            </p>
+            <form onSubmit={handleSimulateInboundEmail} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">From (Registered Tenant Email)</label>
+                <input
+                  type="email"
+                  required
+                  value={emailFrom}
+                  onChange={(e) => setEmailFrom(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Subject</label>
+                <input
+                  type="text"
+                  required
+                  value={emailSubject}
+                  onChange={(e) => setEmailSubject(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-200"
+                />
+              </div>
+              <div>
+                <label className="block text-slate-300 font-semibold mb-1">Email Body</label>
+                <textarea
+                  required
+                  rows={3}
+                  value={emailBody}
+                  onChange={(e) => setEmailBody(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-slate-200"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-700">
+                <button
+                  type="button"
+                  onClick={() => setShowEmailModal(false)}
+                  className="px-4 py-2 rounded-lg bg-slate-700 text-slate-300 hover:bg-slate-600 font-medium"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-bold hover:bg-indigo-500"
+                >
+                  Send Inbound Webhook
                 </button>
               </div>
             </form>

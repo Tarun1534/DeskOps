@@ -3,6 +3,7 @@ import {
   getAuditLogs,
   getDeadLetterJobs,
   replayDeadLetterJob,
+  simulateWorkerFailure,
   getTechnicians,
   getProperties,
   getUsers,
@@ -20,5 +21,6 @@ router.get('/users', getUsers);
 router.get('/audit-logs', requireRoles('ORG_ADMIN'), getAuditLogs);
 router.get('/dlq', requireRoles('ORG_ADMIN'), getDeadLetterJobs);
 router.post('/dlq/:id/replay', requireRoles('ORG_ADMIN'), replayDeadLetterJob);
+router.post('/dlq/simulate-failure', requireRoles('ORG_ADMIN'), simulateWorkerFailure);
 
 export default router;
