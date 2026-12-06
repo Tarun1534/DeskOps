@@ -24,6 +24,7 @@ import {
   Play,
 } from 'lucide-react';
 import { io, Socket } from 'socket.io-client';
+import { apiFetch, getSocketUrl } from './services/api.js';
 
 const PRESET_USERS: Record<string, { email: string; name: string; role: 'ORG_ADMIN' | 'DESK_STAFF' | 'TECHNICIAN' | 'RESIDENT' }> = {
   admin: { email: 'admin@lumenhatch.com', name: 'Ananya Deshpande (Org Admin)', role: 'ORG_ADMIN' },
@@ -107,12 +108,11 @@ export default function App() {
     setActionError(null);
     try {
       const preset = PRESET_USERS[key];
-      const res = await fetch('/api/v1/auth/login', {
+      const data = await apiFetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: preset.email, password: 'Password@123' }),
       });
-      const data = await res.json();
       if (data.success) {
         setToken(data.data.accessToken);
       } else {
@@ -125,7 +125,7 @@ export default function App() {
 
   // 2. Real-time updates via Socket.io (single persistent connection, re-joins on role switch)
   useEffect(() => {
-    const socket = io('/', { transports: ['websocket', 'polling'] });
+    const socket = io(getSocketUrl(), { transports: ['websocket', 'polling'] });
     socketRef.current = socket;
 
     socket.on('connect', () => {
@@ -193,10 +193,9 @@ export default function App() {
       const params = new URLSearchParams();
       if (statusFilter) params.append('status', statusFilter);
       if (searchQuery) params.append('search', searchQuery);
-      const res = await fetch(`/api/v1/tickets?${params.toString()}`, {
+      const data = await apiFetch(`/api/v1/tickets?${params.toString()}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
       if (data.success) {
         setTickets(data.data);
         if (selectedTicketRef.current) {
@@ -215,17 +214,11 @@ export default function App() {
     setSelectedTicket(ticket);
     setActionError(null);
     try {
-      const [evRes, commRes, attRes, watchRes] = await Promise.all([
-        fetch(`/api/v1/tickets/${ticket.id}/events`, { headers: { Authorization: `Bearer ${activeToken}` } }),
-        fetch(`/api/v1/tickets/${ticket.id}/comments`, { headers: { Authorization: `Bearer ${activeToken}` } }),
-        fetch(`/api/v1/tickets/${ticket.id}/attachments`, { headers: { Authorization: `Bearer ${activeToken}` } }),
-        fetch(`/api/v1/tickets/${ticket.id}/watchers`, { headers: { Authorization: `Bearer ${activeToken}` } }),
-      ]);
       const [evData, commData, attData, watchData] = await Promise.all([
-        evRes.json(),
-        commRes.json(),
-        attRes.json(),
-        watchRes.json(),
+        apiFetch(`/api/v1/tickets/${ticket.id}/events`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+        apiFetch(`/api/v1/tickets/${ticket.id}/comments`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+        apiFetch(`/api/v1/tickets/${ticket.id}/attachments`, { headers: { Authorization: `Bearer ${activeToken}` } }),
+        apiFetch(`/api/v1/tickets/${ticket.id}/watchers`, { headers: { Authorization: `Bearer ${activeToken}` } }),
       ]);
       if (evData.success) setTicketEvents(evData.data);
       if (commData.success) setComments(commData.data);
@@ -238,10 +231,9 @@ export default function App() {
 
   const fetchRooms = async () => {
     try {
-      const res = await fetch('/api/v1/rooms', {
+      const data = await apiFetch('/api/v1/rooms', {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
       if (data.success) setRooms(data.data);
     } catch (e) {
       console.error(e);
@@ -250,10 +242,9 @@ export default function App() {
 
   const fetchBookings = async (roomId: string) => {
     try {
-      const res = await fetch(`/api/v1/rooms/${roomId}/bookings`, {
+      const data = await apiFetch(`/api/v1/rooms/${roomId}/bookings`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
       if (data.success) setBookings(data.data);
     } catch (e) {
       console.error(e);
@@ -262,10 +253,9 @@ export default function App() {
 
   const fetchGaps = async (roomId: string) => {
     try {
-      const res = await fetch(`/api/v1/rooms/${roomId}/gaps`, {
+      const data = await apiFetch(`/api/v1/rooms/${roomId}/gaps`, {
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
       if (data.success) setGaps(data.data);
     } catch (e) {
       console.error(e);
@@ -274,11 +264,10 @@ export default function App() {
 
   const fetchAdminData = async () => {
     try {
-      const [dlqRes, audRes] = await Promise.all([
-        fetch('/api/v1/admin/dlq', { headers: { Authorization: `Bearer ${token}` } }),
-        fetch('/api/v1/admin/audit-logs', { headers: { Authorization: `Bearer ${token}` } }),
+      const [dlqData, audData] = await Promise.all([
+        apiFetch('/api/v1/admin/dlq', { headers: { Authorization: `Bearer ${token}` } }),
+        apiFetch('/api/v1/admin/audit-logs', { headers: { Authorization: `Bearer ${token}` } }),
       ]);
-      const [dlqData, audData] = await Promise.all([dlqRes.json(), audRes.json()]);
       if (dlqData.success) setDlqJobs(dlqData.data);
       if (audData.success) setAuditLogs(audData.data);
     } catch (e) {
@@ -291,7 +280,7 @@ export default function App() {
     setActionError(null);
     setActionSuccess(null);
     try {
-      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/transitions`, {
+      const data = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/transitions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -299,7 +288,6 @@ export default function App() {
         },
         body: JSON.stringify({ toStatus, reason }),
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess(`Ticket transitioned to ${toStatus} successfully.`);
         fetchTickets();
@@ -316,7 +304,7 @@ export default function App() {
     if (!selectedTicket) return;
     setActionError(null);
     try {
-      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/triage`, {
+      const data = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/triage`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -324,7 +312,6 @@ export default function App() {
         },
         body: JSON.stringify({ priority: selectedTicket.priority }),
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess('Ticket successfully marked as TRIAGED');
         fetchTickets();
@@ -341,7 +328,7 @@ export default function App() {
     if (!selectedTicket) return;
     setActionError(null);
     try {
-      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/assign`, {
+      const data = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/assign`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -349,7 +336,6 @@ export default function App() {
         },
         body: JSON.stringify({ technicianId: techId }),
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess('Technician assigned successfully (Atomic concurrency checked).');
         fetchTickets();
@@ -366,7 +352,7 @@ export default function App() {
     if (!selectedTicket || !mergeTargetDupId) return;
     setActionError(null);
     try {
-      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/merge`, {
+      const data = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/merge`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -374,7 +360,6 @@ export default function App() {
         },
         body: JSON.stringify({ duplicateTicketId: mergeTargetDupId }),
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess('CR-1 Merge Complete: Duplicate ticket closed; comments & watchers moved to canonical ticket.');
         setShowMergeModal(false);
@@ -391,7 +376,7 @@ export default function App() {
   const handleAddWatcher = async () => {
     if (!selectedTicket) return;
     try {
-      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/watchers`, {
+      const data = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/watchers`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -399,7 +384,6 @@ export default function App() {
         },
         body: JSON.stringify({ userId: PRESET_USERS[currentUserKey].email }),
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess('You are now watching this ticket for real-time updates.');
         fetchTicketDetails(selectedTicket);
@@ -427,7 +411,7 @@ export default function App() {
     setUploading(true);
     setActionError(null);
     try {
-      const presignRes = await fetch(`/api/v1/tickets/${selectedTicket.id}/attachments/presign`, {
+      const presignData = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/attachments/presign`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -439,19 +423,17 @@ export default function App() {
           sizeBytes: file.size,
         }),
       });
-      const presignData = await presignRes.json();
       if (!presignData.success) {
         throw new Error(presignData.error?.message || 'Presign failed');
       }
 
-      const verifyRes = await fetch(
+      const verifyData = await apiFetch(
         `/api/v1/tickets/${selectedTicket.id}/attachments/${presignData.data.attachmentId}/verify`,
         {
           method: 'POST',
           headers: { Authorization: `Bearer ${token}` },
         }
       );
-      const verifyData = await verifyRes.json();
       if (verifyData.success) {
         setActionSuccess('Attachment uploaded and verified. BullMQ thumbnail worker dispatched.');
         fetchTicketDetails(selectedTicket);
@@ -468,7 +450,7 @@ export default function App() {
     e.preventDefault();
     if (!selectedTicket || !newComment.trim()) return;
     try {
-      const res = await fetch(`/api/v1/tickets/${selectedTicket.id}/comments`, {
+      const data = await apiFetch(`/api/v1/tickets/${selectedTicket.id}/comments`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -476,7 +458,6 @@ export default function App() {
         },
         body: JSON.stringify({ content: newComment, isInternal: isInternalComment }),
       });
-      const data = await res.json();
       if (data.success) {
         setNewComment('');
         fetchTicketDetails(selectedTicket);
@@ -504,7 +485,7 @@ export default function App() {
         if (newRepairStart) payload.scheduledStart = new Date(newRepairStart).toISOString();
         if (newRepairEnd) payload.scheduledEnd = new Date(newRepairEnd).toISOString();
       }
-      const res = await fetch('/api/v1/tickets', {
+      const data = await apiFetch('/api/v1/tickets', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -512,7 +493,6 @@ export default function App() {
         },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
       if (data.success) {
         setShowCreateModal(false);
         setNewTitle('');
@@ -532,7 +512,7 @@ export default function App() {
     e.preventDefault();
     setActionError(null);
     try {
-      const res = await fetch('/api/v1/webhooks/email/inbound', {
+      const data = await apiFetch('/api/v1/webhooks/email/inbound', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -544,7 +524,6 @@ export default function App() {
           textBody: emailBody,
         }),
       });
-      const data = await res.json();
       if (data.success) {
         setShowEmailModal(false);
         if (data.action === 'CREATED_TICKET') {
@@ -569,11 +548,10 @@ export default function App() {
   const handleSimulateWorkerCrash = async () => {
     setActionError(null);
     try {
-      const res = await fetch('/api/v1/admin/dlq/simulate-failure', {
+      const data = await apiFetch('/api/v1/admin/dlq/simulate-failure', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess('Simulated worker crash mid-job: retried 3 times with backoff and landed in Dead-Letter Queue.');
         fetchAdminData();
@@ -588,11 +566,10 @@ export default function App() {
   const handleReplayDlqJob = async (dlqId: string) => {
     setActionError(null);
     try {
-      const res = await fetch(`/api/v1/admin/dlq/${dlqId}/replay`, {
+      const data = await apiFetch(`/api/v1/admin/dlq/${dlqId}/replay`, {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       });
-      const data = await res.json();
       if (data.success) {
         setActionSuccess(`Dead-letter job ${dlqId} replayed and thumbnail recovered!`);
         fetchAdminData();
