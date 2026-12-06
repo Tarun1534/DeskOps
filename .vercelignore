@@ -1,0 +1,10 @@
+api/src/
+api/test/
+api/prisma/
+api/dist/
+api/node_modules/
+api/Dockerfile
+docs/
+docker-compose.yml
+render.yaml
+.github/
